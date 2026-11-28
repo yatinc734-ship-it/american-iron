@@ -1,5 +1,7 @@
 import os
 import sys
+import base64
+import random
 import mimetypes
 import requests
 
@@ -9,8 +11,65 @@ GDRIVE_REFRESH_TOKEN = os.environ["GDRIVE_REFRESH_TOKEN"].strip()
 GDRIVE_FOLDER_ID = os.environ["GDRIVE_FOLDER_ID"].strip()
 FB_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
 FB_PAGE_TOKEN = os.environ["FB_PAGE_TOKEN"].strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 HISTORY_FILE = "posted_images.txt"
+
+FALLBACK_CAPTIONS = [
+    "Pure American steel from the golden era of horsepower. 🔥\n\n#AmericanIron #AmericanMuscle #ClassicCars #V8",
+    "Nothing beats the sound and soul of classic American iron. 🇺🇸\n\n#AmericanIron #MuscleCars #VintageCars #OldSchool",
+    "Built when cars had real character and raw V8 power.\n\n#AmericanIron #DetroitMuscle #ClassicCar #Horsepower",
+    "Timeless lines, chrome bumpers, and pure Detroit muscle.\n\n#AmericanIron #AmericanMuscle #ClassicCars #MuscleCar",
+]
+
+
+def generate_ai_caption(local_path, mime_type):
+    if not GEMINI_API_KEY:
+        print("GEMINI_API_KEY missing, fallback caption use ho raha hai.")
+        return random.choice(FALLBACK_CAPTIONS)
+
+    try:
+        with open(local_path, "rb") as f:
+            image_b64 = base64.b64encode(f.read()).decode("utf-8")
+
+        prompt = (
+            "You run a popular USA Facebook page called 'American Iron' dedicated to classic American muscle cars, "
+            "vintage trucks, hot rods, and American automotive heritage. Look closely at this image (identify the car "
+            "make, model, era, color, engine, or scene details if visible) and write a punchy, engaging 1-to-2 line "
+            "Facebook post caption tailored for a USA car-enthusiast audience. End with 4 to 5 relevant hashtags "
+            "including #AmericanIron. Output ONLY the final caption text with no quotation marks or extra commentary."
+        )
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": image_b64,
+                            }
+                        },
+                    ]
+                }
+            ]
+        }
+
+        res = requests.post(url, json=payload, timeout=60)
+        if res.status_code == 200:
+            data = res.json()
+            caption = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            caption = caption.strip('"\' ')
+            if caption:
+                return caption
+        else:
+            print("Gemini API Warning:", res.status_code, res.text[:200])
+    except Exception as e:
+        print("Gemini Caption Error:", e)
+
+    return random.choice(FALLBACK_CAPTIONS)
 
 
 def get_gdrive_access_token():
@@ -60,8 +119,10 @@ def download_image(access_token, file_id, local_path):
 
 
 def upload_image_to_facebook(local_path, original_name):
-    caption = os.path.splitext(original_name)[0].rstrip(".")
     mime_type = mimetypes.guess_type(original_name)[0] or "image/jpeg"
+    caption = generate_ai_caption(local_path, mime_type)
+    print("Generated AI Caption:\n", caption)
+
     url = f"https://graph.facebook.com/v27.0/{FB_PAGE_ID}/photos"
 
     with open(local_path, "rb") as img_file:
