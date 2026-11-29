@@ -29,8 +29,6 @@ FALLBACK_CAPTIONS = [
     "They simply don't sculpt fenders and grilles like this anymore. Thoughts on this color combo? ✨\n\n#classicstyle #musclecarlife #americanheritage #carsofusa #retro",
     "Weekend cruiser or strip-ready street machine—how would you build this classic? 🏁\n\n#streetmachine #hotrods #musclecarzone #classicchevy #v8sound",
     "One look at that stance and you already know what's under the hood. Guess the engine size! 👀\n\n#bigblock #smallblock #americanmusclecar #classicrides #horsepower",
-    "Clean chrome, mean stance, and unmistakable American heritage. Dream garage worthy? 💯\n\n#dreamgarage #classicautos #musclecarculture #v8power #vintagecarsdaily",
-    "Turn the key, let that V8 idle, and forget all your stress. Agree or disagree? 🔊\n\n#v8rumble #americanmusclecars #classicride #cargram #oldschoolcool",
 ]
 
 
@@ -80,6 +78,38 @@ def is_duplicate_caption(candidate, past_captions):
     return False
 
 
+def get_active_gemini_models():
+    free_tier_priority = [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash",
+    ]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+        res = requests.get(url, timeout=30)
+        if res.status_code == 200:
+            models = res.json().get("models", [])
+            available_names = {
+                m.get("name", "").replace("models/", "")
+                for m in models
+                if "generateContent" in m.get("supportedGenerationMethods", [])
+            }
+            ordered = [m for m in free_tier_priority if m in available_names]
+            blocked_keywords = ("omni", "audio", "tts", "image", "robotics", "computer-use", "customtools", "exp")
+            for name in sorted(available_names, reverse=True):
+                lower_name = name.lower()
+                if "flash" in lower_name and name not in ordered:
+                    if not any(bad in lower_name for bad in blocked_keywords):
+                        ordered.append(name)
+            if ordered:
+                return ordered[:4]
+    except Exception as e:
+        print("Model list fetch warning:", e)
+    return free_tier_priority[:4]
+
+
 def generate_unique_car_caption(local_path, mime_type, past_captions):
     if not GEMINI_API_KEY:
         print("Warning: GEMINI_API_KEY missing hai, unique fallback use ho raha hai.")
@@ -108,6 +138,9 @@ def generate_unique_car_caption(local_path, mime_type, past_captions):
         "Challenge car fans in the comments to spot a specific detail or guess the exact model year of this car.",
     ]
 
+    active_models = get_active_gemini_models()
+    print("Using Gemini models:", active_models)
+
     for attempt in range(3):
         chosen_angle = angles[(len(past_captions) + attempt) % len(angles)]
         prompt = (
@@ -134,10 +167,10 @@ def generate_unique_car_caption(local_path, mime_type, past_captions):
             },
         }
 
-        for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        for model_name in active_models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
             try:
-                res = requests.post(url, json=payload, timeout=60)
+                res = requests.post(url, json=payload, timeout=90)
                 if res.status_code == 200:
                     data = res.json()
                     caption = data["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"\' ')
